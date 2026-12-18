@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Cosmic Dash — Avaruusseikkailu</title>
+<style>
+:root{color-scheme:dark;--cyan:#66f4ff;--pink:#ff4fb8;--gold:#ffd76b}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050816;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#fff}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;top:15px;left:15px;right:15px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;text-shadow:0 2px 8px #000}
+.stat{background:#10182dcc;border:1px solid #6af3ff55;border-radius:12px;padding:8px 12px;min-width:82px;backdrop-filter:blur(8px)}
+.small{font-size:11px;letter-spacing:1.5px;color:#a8c8e8;text-transform:uppercase}.big{font-size:23px;font-weight:800;line-height:1.2}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at center,#101a36aa,#030611d9);padding:20px}
+.panel{max-width:440px;width:100%;text-align:center;padding:30px 24px;border:1px solid #70f4ff55;border-radius:24px;background:linear-gradient(145deg,#172442e8,#080d1fee);box-shadow:0 0 55px #4deaff22}
+h1{font-size:clamp(34px,8vw,56px);line-height:1;margin:0 0 12px;letter-spacing:-2px;background:linear-gradient(90deg,#fff,#65f4ff,#ff71d0);-webkit-background-clip:text;color:transparent}
+p{color:#c3d4ed;line-height:1.6;margin:12px 0 22px}
+button{border:0;border-radius:999px;padding:14px 28px;font-size:17px;font-weight:800;color:#06101e;background:linear-gradient(90deg,#65f4ff,#b2ffda);box-shadow:0 0 25px #65f4ff55;cursor:pointer}
+.hint{font-size:12px;color:#92a9c7;margin-top:16px}
+#toast{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);font-size:12px;color:#b9d4f4;background:#10182dcc;border:1px solid #ffffff22;border-radius:20px;padding:8px 13px;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="stat"><div class="small">Pisteet</div><div class="big" id="score">0</div></div>
+ <div class="stat" style="text-align:right"><div class="small">Ennätys</div><div class="big" id="best">0</div></div>
+</div>
+<div id="overlay"><div class="panel">
+ <h1>COSMIC DASH</h1>
+ <div style="color:#66f4ff;font-weight:700;letter-spacing:3px;font-size:12px">AVARUUSSEIKKAILU</div>
+ <p>Ohjaa avaruusalusta, väistä asteroideja ja kerää kimaltelevia energiakristalleja. Mitä pidempään selviät, sitä nopeammaksi peli muuttuu!</p>
+ <button id="start">ALOITA PELI</button>
+ <div class="hint">Ohjaus: nuolinäppäimet / WASD tai kosketa ja vedä alusta</div>
+</div></div>
+<div id="toast">Kerää sinisiä kristalleja ✦</div>
+<script>
+(() => {
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),overlay=document.getElementById('overlay'),startBtn=document.getElementById('start');
+let W,H,dpr,stars=[],rocks=[],gems=[],particles=[],keys={},running=false,score=0,best=+(localStorage.getItem('cosmicBest')||0),time=0,last=0,spawnRock=0,spawnGem=0;
+bestEl.textContent=best;
+const player={x:0,y:0,r:15,targetX:0,targetY:0};
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);player.x=W/2;player.y=H*.78;player.targetX=player.x;player.targetY=player.y;stars=Array.from({length:110},()=>({x:Math.random()*W,y:Math.random()*H,z:Math.random()*2+0.4}));}
+addEventListener('resize',resize);resize();
+function rand(a,b){return a+Math.random()*(b-a)}
+function drawShip(x,y){
+ ctx.save();ctx.translate(x,y);
+ ctx.shadowBlur=22;ctx.shadowColor='#65f4ff';
+ ctx.fillStyle='#a8faff';ctx.beginPath();ctx.moveTo(0,-20);ctx.lineTo(14,14);ctx.lineTo(3,9);ctx.lineTo(0,16);ctx.lineTo(-3,9);ctx.lineTo(-14,14);ctx.closePath();ctx.fill();
+ ctx.shadowBlur=14;ctx.shadowColor='#ff6fc8';ctx.fillStyle='#ff6fc8';ctx.beginPath();ctx.moveTo(-5,12);ctx.lineTo(0,24+Math.random()*5);ctx.lineTo(5,12);ctx.fill();
+ ctx.fillStyle='#152a55';ctx.beginPath();ctx.ellipse(0,-4,4,8,0,0,Math.PI*2);ctx.fill();ctx.restore();
+}
+function rockDraw(o){ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.rot);ctx.shadowBlur=12;ctx.shadowColor='#ff5a78';ctx.fillStyle='#697084';ctx.strokeStyle='#ff7388';ctx.lineWidth=2;ctx.beginPath();for(let i=0;i<o.points;i++){let a=i*2*Math.PI/o.points,r=o.r*(.75+Math.sin(i*12.3)*.22);i?ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r):ctx.moveTo(Math.cos(a)*r,Math.sin(a)*r)}ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()}
+function gemDraw(g){ctx.save();ctx.translate(g.x,g.y);ctx.rotate(time*2);ctx.shadowBlur=20;ctx.shadowColor='#6fffff';ctx.fillStyle='#79faff';ctx.beginPath();ctx.moveTo(0,-11);ctx.lineTo(8,0);ctx.lineTo(0,11);ctx.lineTo(-8,0);ctx.closePath();ctx.fill();ctx.restore()}
+function burst(x,y,color){for(let i=0;i<14;i++)particles.push({x,y,vx:rand(-3,3),vy:rand(-3,3),life:rand(.3,.7),color})}
+function reset(){score=0;time=0;rocks=[];gems=[];particles=[];spawnRock=.4;spawnGem=1;player.x=W/2;player.y=H*.78;player.targetX=player.x;player.targetY=player.y;scoreEl.textContent=0}
+function end(){running=false;burst(player.x,player.y,'#ff6fc8');best=Math.max(best,score);localStorage.setItem('cosmicBest',best);bestEl.textContent=best;overlay.style.display='grid';overlay.querySelector('h1').textContent='PELI PÄÄTTYI';overlay.querySelector('p').innerHTML=`Sait <b style="color:#66f4ff">${score}</b> pistettä!<br>${score>=best?'Uusi ennätys!':'Yritä vielä ja päihitä ennätyksesi.'}`;startBtn.textContent='PELAA UUDELLEEN'}
+startBtn.onclick=()=>{reset();running=true;last=performance.now();overlay.style.display='none';requestAnimationFrame(loop)};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();if(!running&&e.key==='Enter')startBtn.click()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let pointer=false;
+canvas.addEventListener('pointerdown',e=>{pointer=true;player.targetX=e.clientX;player.targetY=e.clientY});
+canvas.addEventListener('pointermove',e=>{if(pointer){player.targetX=e.clientX;player.targetY=e.clientY}});
+addEventListener('pointerup',()=>pointer=false);
+function loop(now){if(!running)return;let dt=Math.min((now-last)/1000,.035);last=now;time+=dt;score+=Math.floor(dt*10);scoreEl.textContent=score;
+ ctx.clearRect(0,0,W,H);let grad=ctx.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#06091d');grad.addColorStop(1,'#111a38');ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+ stars.forEach(s=>{s.y+=s.z*(70+time*2)*dt;if(s.y>H){s.y=0;s.x=Math.random()*W}ctx.fillStyle=`rgba(180,220,255,${.25+s.z*.3})`;ctx.fillRect(s.x,s.y,s.z,s.z*2)});
+ let speed=170+Math.min(time*9,250);
+ spawnRock-=dt;if(spawnRock<=0){rocks.push({x:rand(20,W-20),y:-30,r:rand(15,29),points:rand(7,11)|0,rot:rand(0,6),spin:rand(-2,2),vy:speed*rand(.75,1.15)});spawnRock=Math.max(.25,rand(.48,.9)-time*.004)}
+ spawnGem-=dt;if(spawnGem<=0){gems.push({x:rand(25,W-25),y:-20,vy:speed*.7});spawnGem=rand(1.3,2.4)}
+ let dx=(keys.arrowleft||keys.a?-1:0)+(keys.arrowright||keys.d?1:0),dy=(keys.arrowup||keys.w?-1:0)+(keys.arrowdown||keys.s?1:0);
+ if(dx||dy){player.targetX=player.x+dx*350*dt;player.targetY=player.y+dy*350*dt}
+ player.x+=(player.targetX-player.x)*Math.min(1,dt*9);player.y+=(player.targetY-player.y)*Math.min(1,dt*9);player.x=Math.max(18,Math.min(W-18,player.x));player.y=Math.max(45,Math.min(H-30,player.y));
+ rocks.forEach(o=>{o.y+=o.vy*dt;o.rot+=o.spin*dt;rockDraw(o);if(Math.hypot(o.x-player.x,o.y-player.y)<o.r+12)end()});rocks=rocks.filter(o=>o.y<H+40);
+ gems.forEach(g=>{g.y+=g.vy*dt;gemDraw(g);if(Math.hypot(g.x-player.x,g.y-player.y)<25){score+=100;scoreEl.textContent=score;burst(g.x,g.y,'#65f4ff');g.hit=true}});gems=gems.filter(g=>g.y<H+30&&!g.hit);
+ particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life-=dt;ctx.globalAlpha=Math.max(0,p.life);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,3,3)});ctx.globalAlpha=1;particles=particles.filter(p=>p.life>0);
+ drawShip(player.x,player.y);
+ ctx.strokeStyle='#66f4ff18';ctx.beginPath();ctx.moveTo(0,H*.9);ctx.lineTo(W,H*.9);ctx.stroke();
+ if(running)requestAnimationFrame(loop)
+}
+})();
+</script>
+</body>
+</html>
